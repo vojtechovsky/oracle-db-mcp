@@ -1,4 +1,4 @@
-﻿using ModelContextProtocol.Server;
+using ModelContextProtocol.Server;
 using OracleDbMcp.Services;
 using System.ComponentModel;
 using System.Text.Json;
@@ -45,7 +45,9 @@ public class OracleTools
     - You are NOT restricted to the connections listed in appsettings.json. The optional
       list_databases tool only shows commonly used EXAMPLES, not a whitelist. Any Oracle schema
       (username) on any reachable Oracle server (dbServer) can be targeted directly.
-    - The password is always identical to the login username.
+    - For a target listed in appsettings.json the password comes from configuration (normally a
+      password file outside this repository); for any other target the password is identical to
+      the login username.
 
     HOW TO PASS THE TARGET:
     - Either pass username and dbServer separately (username="PVOX", dbServer="COMTEST2"), or
@@ -60,10 +62,10 @@ public class OracleTools
     exported files are also available as MCP resources under file://exports/{fileName}).
     """)]
     public async Task<string> QueryOracle(
-        [Description("Oracle login username, e.g. PVOX. May also be passed as the combined target USERNAME@DBSERVER (e.g. PVOX@COMTEST2) and the dbServer is derived automatically. Password is always identical to the username.")]
+        [Description("Oracle login username, e.g. PVOX. May also be passed as the combined target USERNAME@DBSERVER (e.g. PVOX@COMTEST2) and the dbServer is derived automatically. The password is resolved from appsettings.json for listed targets, otherwise it equals the username.")]
     string username,
 
-        [Description("DNS name or alias of the Oracle server (also used as the service name), e.g. COMTEST2. May be omitted if username carries the combined USERNAME@DBSERVER form. May also itself be passed as USERNAME@DBSERVER.")]
+        [Description("Host of the Oracle server, e.g. COMTEST2 or 10.52.12.20. For a target listed in appsettings.json the service name and password come from that entry, so the host alone is enough. May be omitted if username carries the combined USERNAME@DBSERVER form. May also itself be passed as USERNAME@DBSERVER.")]
     string dbServer,
 
         [Description("A valid SQL SELECT statement to execute.")]

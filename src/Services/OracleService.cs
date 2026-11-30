@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using Oracle.ManagedDataAccess.Client;
 using Oracle.ManagedDataAccess.Types;
@@ -32,8 +32,8 @@ public class OracleService
     /// Executes a read-only SQL SELECT query and returns the result as a JSON string.
     /// Optionally exports the result to a CSV file.
     /// </summary>
-    /// <param name="username">Oracle username (password is identical).</param>
-    /// <param name="dbServer">DNS name of the Oracle server (also used as service name).</param>
+    /// <param name="username">Oracle username. The password comes from the matching appsettings entry, or equals the username when no entry matches.</param>
+    /// <param name="dbServer">Host of the Oracle server. A matching appsettings entry may supply a different service name.</param>
     /// <param name="sql">SQL SELECT statement to execute.</param>
     /// <param name="exportCsv">If true, saves the result as a CSV file and includes the path in the response.</param>
     /// <param name="timeoutSeconds">Query timeout override in seconds. Default 60; pass a larger value for long-running queries. 0 falls back to the configured default.</param>
@@ -194,8 +194,76 @@ public class OracleService
         return (user, server);
     }
 
-    private static string BuildConnectionString(string username, string dbServer) =>
-        $"User Id={username};Password={username};Data Source={dbServer}/{dbServer};";
+    /// <summary>
+    /// Builds the connect descriptor for a target. A matching appsettings entry contributes the
+    /// service name (when it differs from the host) and the password source; without a match the
+    /// original convention is kept - service equals host and password equals username.
+    /// </summary>
+    private string BuildConnectionString(string username, string dbServer)
+    {
+        var entry = FindEntry(username, dbServer);
+        var service = string.IsNullOrWhiteSpace(entry?.ServiceName) ? dbServer : entry!.ServiceName!;
+        var password = entry is null ? username : ResolvePassword(entry);
+
+        return $"User Id={username};Password={password};Data Source={dbServer}/{service};";
+    }
+
+    /// <summary>
+    /// Finds the configured entry for a resolved target, ignoring case on both parts.
+    /// </summary>
+    private DatabaseEntry? FindEntry(string username, string dbServer) =>
+        _settings.Databases.FirstOrDefault(e =>
+            string.Equals(e.Username, username, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(e.DbServer, dbServer, StringComparison.OrdinalIgnoreCase)
+        );
+
+    /// <summary>
+    /// Resolves the password for a configured entry: password file first, then the inline value,
+    /// then the username (the test-server convention). The value never leaves this process.
+    /// </summary>
+    private static string ResolvePassword(DatabaseEntry entry)
+    {
+        if (!string.IsNullOrWhiteSpace(entry.PasswordFile))
+        {
+            var path = ExpandPath(entry.PasswordFile);
+            if (!Path.IsPathRooted(path))
+                throw new McpException(
+                    $"Password file configured for '{entry.Target}' must be an absolute path (or start with ~/, ~\\, or an expandable environment variable): {entry.PasswordFile}"
+                );
+
+            if (!File.Exists(path))
+                throw new McpException(
+                    $"Password file configured for '{entry.Target}' does not exist: {path}"
+                );
+
+            // Only the trailing line terminator is stripped - a password may legitimately
+            // start or end with a space, and that must survive intact.
+            var value = File.ReadAllText(path).TrimEnd('\r', '\n');
+            if (string.IsNullOrWhiteSpace(value))
+                throw new McpException($"Password file configured for '{entry.Target}' is empty: {path}");
+
+            return value;
+        }
+
+        return string.IsNullOrWhiteSpace(entry.Password) ? entry.Username : entry.Password;
+    }
+
+    /// <summary>
+    /// Expands <c>~/</c> to the user profile and expands environment variables.
+    /// </summary>
+    private static string ExpandPath(string path)
+    {
+        if (
+            path.StartsWith("~/", StringComparison.Ordinal)
+            || path.StartsWith("~\\", StringComparison.Ordinal)
+        )
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                path[2..]
+            );
+
+        return Environment.ExpandEnvironmentVariables(path);
+    }
 
     private static List<string> GetColumnNames(System.Data.Common.DbDataReader reader)
     {

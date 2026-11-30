@@ -158,8 +158,11 @@ Edit `appsettings.json` next to the executable (or in the project root during de
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `Databases[].username` | string | — | Oracle username. Password is always identical. |
-| `Databases[].dbserver` | string | — | DNS name of the Oracle server (EZConnect format). |
+| `Databases[].username` | string | — | Oracle login. Password defaults to this value unless `password` or `passwordFile` is set. |
+| `Databases[].dbserver` | string | — | Host of the Oracle server, e.g. `COMTEST9` or `10.52.12.20`. |
+| `Databases[].serviceName` | string | *(dbserver)* | Service name in the connect descriptor. Set it when host and service differ, e.g. host `10.52.12.20` with service `coregwceora1`. |
+| `Databases[].password` | string | *(username)* | Inline password. Ignored when `passwordFile` is set. Never serialized to tool output. |
+| `Databases[].passwordFile` | string | — | Path to a file holding only the password. Supports `~/` and environment variables. **Preferred for any real password.** Never serialized to tool output. |
 | `Databases[].description` | string | — | Human-readable label shown to the AI and user. |
 | `QuerySettings.MaxRows` | int | `1000` | Maximum number of rows returned per query. |
 | `QuerySettings.CommandTimeoutSeconds` | int | `60` | Query timeout in seconds; `0` disables it. Overridable per query via the `timeoutSeconds` tool parameter. |
@@ -174,10 +177,57 @@ Edit `appsettings.json` next to the executable (or in the project root during de
 The server uses Oracle EZConnect syntax:
 
 ```
-User Id={username};Password={username};Data Source={dbserver}/{dbserver};
+User Id={username};Password={resolved};Data Source={dbserver}/{service};
 ```
 
-Password is always identical to the username — this is by design for the target test environment.
+- `{service}` is the entry's `serviceName`, falling back to `dbserver`. The test servers have
+  host and service under the same name, so `COMTEST9/COMTEST9` is what you get there.
+- `{resolved}` is, in order: the contents of `passwordFile`, the inline `password`, then the
+  username. The username fallback is a convenience for the test environment and is **not** a
+  general rule.
+
+### Secrets
+
+Passwords for real environments do not belong in `appsettings.json` and must not be pasted into a
+chat. Keep one file per secret, outside every repository, and point the entry at it:
+
+```json
+{
+  "username": "ROBHDEV1_APP",
+  "dbserver": "10.52.12.20",
+  "serviceName": "coregwceora1",
+  "passwordFile": "~/.opencode-secrets/robhdev1-app.password",
+  "description": "ROBHDEV1 application login"
+}
+```
+
+```powershell
+$dir = "$HOME\.opencode-secrets"
+$acl = "$($env:USERDOMAIN)\$($env:USERNAME)"
+New-Item -ItemType Directory -Force $dir | Out-Null
+icacls $dir /inheritance:r /grant:r "${acl}:(OI)(CI)F" | Out-Null
+
+# prompt - the value is never echoed and never lands in shell history
+$secure = Read-Host -Prompt "Password for robhdev1-app" -AsSecureString
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+
+$file = "$dir\robhdev1-app.password"
+[System.IO.File]::WriteAllText($file, $plain, (New-Object System.Text.UTF8Encoding($false)))
+icacls $file /inheritance:r /grant:r "${acl}:F" | Out-Null
+```
+
+Do not create the file with `Set-Content ... -Value '<password>'`: the value ends up in the command
+line and the shell history, and the file inherits the directory ACL. Whatever writes it, it must
+leave the file readable only by the account that runs the MCP server.
+
+The file is read per connection, so rotating a password needs no restart and no config change.
+The MCP server never logs it, and the tool schema has no parameter that accepts it — the agent
+cannot see or supply the password, only name the target.
+
+A missing or empty file fails the query with a message naming the path, rather than falling back
+to the username.
 
 ---
 
